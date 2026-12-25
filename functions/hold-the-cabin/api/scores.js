@@ -1,13 +1,15 @@
 // Leaderboard API, a Cloudflare Pages Function served at /hold-the-cabin/api/scores.
 // Deployed verbatim without a build step: keep it one dependency-free ES module.
 //
-// The list lives in one KV key, and KV has no transactions: two posts at the
-// same moment can overwrite each other and one score is lost. That is accepted
-// for a small game, as is the rate limit being best-effort for the same reason.
+// The list lives in one KV key. KV has no transactions and is eventually consistent:
+// a write can take 60 s or more to be seen in other locations. So of two scores posted
+// from different locations within about a minute the later write can drop the other one,
+// and can bring back a row that was just deleted by hand. That is accepted for a small
+// game; the rate limit and the single use of tokens are best-effort for the same reason.
 
 const LIST_KEY = 'top';
-const MAX_STORED = 50;
-const TOP_SIZE = 10;
+/** Also in src/leaderboard.ts. */
+const MAX_STORED = 100;
 const MAX_BODY_BYTES = 1024;
 const MAX_NAME = 12;
 const MAX_SCORE = 100000;
@@ -16,10 +18,23 @@ const RATE_TTL_S = 60; // the KV minimum
 const IP_SALT = 'hold-the-cabin/v1';
 const SECRET_KEY = 'secret';
 const TOKEN_MAX_AGE_S = 30 * 60;
-/** The token request reaches the server a little after the game has started. Keep above the client's timeout. */
+/** The token request reaches the server a little after the game has started. */
 const SLACK_S = 5;
+/** The same for a landing, where the client may have asked twice: 4 s of timeout, 2 s of pause, 4 s, and a margin. */
+const LATE_START_S = 11;
+/** KV takes one write per second to a key. */
+const WRITE_RETRY_MS = 1100;
 const FALLBACK_NAME = 'Player';
-const BLOCKLIST = ['fuck', 'shit', 'cunt', 'bitch', 'nigg', 'хуй', 'хуё', 'пизд', 'бляд', 'ебан', 'ебат', 'пидор', 'мудак'];
+/** Whole words, so that names that merely contain one pass. Lower case, with е for ё. */
+const BLOCKLIST = new Set(
+  (
+    'fuck fucks fucked fucker fuckers fucking fuckyou motherfucker shit shits shitty bullshit cunt cunts ' +
+    'bitch bitches nigger niggers nigga niggas ' +
+    'хуй хуя хую хуем хуев хуевый хуйня хуйло нахуй похуй пизда пизды пизде пизду пиздой пиздец пиздеть пиздюк ' +
+    'блядь бляди блядский блять ебаный ебаная ебаные ебанутый ебать ебал заебал заебать уебан уебок ' +
+    'пидор пидоры пидора пидорас пидарас мудак мудаки мудака'
+  ).split(' '),
+);
 
 /** The rules of src/game.ts that limit a score. cap.test.ts checks that they still match. */
 export const RULES = {
@@ -61,8 +76,8 @@ export function cleanName(raw) {
     .replace(/ +/g, ' ')
     .trim();
   if (name === '' || [...name].length > MAX_NAME) return null;
-  const letters = name.toLowerCase().replace(/[^\p{L}]/gu, '');
-  return BLOCKLIST.some((word) => letters.includes(word)) ? FALLBACK_NAME : name;
+  const words = name.toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}]+/u);
+  return words.some((word) => BLOCKLIST.has(word)) ? FALLBACK_NAME : name;
 }
 
 function isScore(score) {
@@ -81,7 +96,10 @@ export function validate(body) {
   return { name, score: body.score, result: body.result };
 }
 
-/** Adds an entry to a sorted list, after any equal scores. Does not mutate. */
+/**
+ * Adds an entry to a sorted list, after any equal scores. A full list drops its last entry,
+ * which is the new one (rank null) unless it beats another. Does not mutate.
+ */
 export function insert(list, entry) {
   const found = list.findIndex((other) => other.score < entry.score);
   const index = found === -1 ? list.length : found;
@@ -102,16 +120,40 @@ function isEntry(entry) {
   );
 }
 
-/** Malformed data counts as empty; a failing KV read throws, so that nothing is overwritten. */
+/**
+ * The stored table, or null if it is not a list. `intact` is false when some entries are malformed and left out:
+ * writing the list back would lose them. A missing key is an empty table; a failing KV read throws.
+ */
 async function readList(kv) {
   const text = await kv.get(LIST_KEY);
+  if (text === null) return { list: [], intact: true };
+  let stored;
   try {
-    const list = JSON.parse(text);
-    return Array.isArray(list) ? list.filter(isEntry).sort((a, b) => b.score - a.score) : [];
+    stored = JSON.parse(text);
   } catch {
-    return [];
+    return null;
+  }
+  if (!Array.isArray(stored)) return null;
+  const valid = stored.filter(isEntry);
+  return {
+    list: valid.sort((a, b) => b.score - a.score).slice(0, MAX_STORED),
+    intact: valid.length === stored.length,
+  };
+}
+
+async function writeList(kv, list) {
+  const text = JSON.stringify(list);
+  try {
+    await kv.put(LIST_KEY, text);
+  } catch (error) {
+    console.error(error);
+    await new Promise((resolve) => setTimeout(resolve, WRITE_RETRY_MS));
+    await kv.put(LIST_KEY, text);
   }
 }
+
+/** The table is there but damaged, most likely by an edit by hand. It must not be overwritten. */
+const corrupted = () => respond(500, { error: 'table_corrupted' });
 
 async function readBody(request) {
   if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return null;
@@ -123,8 +165,16 @@ async function readBody(request) {
   }
 }
 
+/** An IPv4 address as it is; of an IPv6 address the /64 prefix, since one client has all of it. */
+function clientNetwork(ip) {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail] = ip.split('::').map((part) => (part === '' ? [] : part.split(':')));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
+}
+
 async function rateKey(request) {
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const ip = clientNetwork(request.headers.get('CF-Connecting-IP') ?? 'unknown');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip + IP_SALT));
   return `rl:${toHex(new Uint8Array(digest)).slice(0, 16)}`;
 }
@@ -190,7 +240,8 @@ async function readToken(token, env, kv) {
 }
 
 async function getScores(kv) {
-  return respond(200, { top: (await readList(kv)).slice(0, TOP_SIZE) });
+  const table = await readList(kv);
+  return table ? respond(200, { top: table.list }) : corrupted();
 }
 
 async function post(request, env, kv) {
@@ -205,7 +256,7 @@ async function post(request, env, kv) {
   if (!token) return respond(400, { error: 'bad_token' });
   const elapsed = (now - token.issued) / 1000;
   if (elapsed > TOKEN_MAX_AGE_S) return respond(400, { error: 'token_expired' });
-  if (valid.result === 'earth' && elapsed < RULES.sessionSeconds - SLACK_S) {
+  if (valid.result === 'earth' && elapsed < RULES.sessionSeconds - LATE_START_S) {
     return respond(400, { error: 'too_early' });
   }
   if (valid.score > scoreCap(elapsed + SLACK_S)) return respond(400, { error: 'score_too_high' });
@@ -216,12 +267,18 @@ async function post(request, env, kv) {
   const last = await kv.get(key);
   if (last !== null && now - Number(last) < RATE_WINDOW_MS) return respond(429, { error: 'slow_down' });
 
-  const current = await readList(kv);
-  await kv.put(key, String(now), { expirationTtl: RATE_TTL_S });
-  await kv.put(usedKey, '1', { expirationTtl: TOKEN_MAX_AGE_S });
-  const { list, rank } = insert(current, { ...valid, date: new Date(now).toISOString().slice(0, 10) });
-  if (rank !== null) await kv.put(LIST_KEY, JSON.stringify(list));
-  return respond(200, { top: list.slice(0, TOP_SIZE), rank });
+  const table = await readList(kv);
+  if (!table?.intact) return corrupted();
+  const { list, rank } = insert(table.list, { ...valid, date: new Date(now).toISOString().slice(0, 10) });
+  // The table first: if this fails, the client can try again with the same token.
+  if (rank !== null) await writeList(kv, list);
+  // The score is stored now. An error here must not make the client post it again.
+  const marks = await Promise.allSettled([
+    kv.put(usedKey, '1', { expirationTtl: TOKEN_MAX_AGE_S }),
+    kv.put(key, String(now), { expirationTtl: RATE_TTL_S }),
+  ]);
+  for (const mark of marks) if (mark.status === 'rejected') console.error(mark.reason);
+  return respond(200, { top: list, rank });
 }
 
 /** Pages calls this for the methods that have no handler of their own below. */
