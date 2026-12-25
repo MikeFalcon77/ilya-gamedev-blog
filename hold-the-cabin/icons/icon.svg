@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed background; the brick stays inside the maskable safe circle (r = 204 around 256,256). -->
+  <rect width="512" height="512" fill="#0b1020"/>
+  <circle cx="256" cy="256" r="230" fill="#141d3d"/>
+  <g fill="#f3f8ff">
+    <circle cx="112" cy="122" r="6"/><circle cx="392" cy="92" r="5"/><circle cx="60" cy="236" r="4"/>
+    <circle cx="452" cy="256" r="5"/><circle cx="168" cy="62" r="4"/><circle cx="140" cy="440" r="5"/>
+  </g>
+  <circle cx="40" cy="470" r="86" fill="#d9542b"/>
+  <circle cx="22" cy="440" r="18" fill="#b23f1e"/><circle cx="76" cy="452" r="12" fill="#b23f1e"/>
+  <circle cx="474" cy="44" r="76" fill="#2b62e3"/>
+  <path d="M424 30q22-22 40-8t-4 34q-22 14-36-26z" fill="#2fa84f"/>
+
+  <!-- Coloured wall bricks under the floor plate -->
+  <path d="M80 266l88 51v52l-88-51z" fill="#ffcf24"/>
+  <path d="M168 317l88 51v52l-88-51z" fill="#e0418f"/>
+  <path d="M256 368l88-51v52l-88 51z" fill="#d96a0c"/>
+  <path d="M344 317l88-51v52l-88 51z" fill="#8f70c4"/>
+  <!-- Teal floor plate -->
+  <path d="M80 226l176 102v40L80 266z" fill="#179490"/>
+  <path d="M432 226L256 328v40l176-102z" fill="#107370"/>
+  <path d="M256 124l176 102-176 102L80 226z" fill="#1fb5b0"/>
+  <path d="M80 226l176 102 176-102" fill="none" stroke="#6fe0db" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- Commander: green stack with a lime cap -->
+  <path d="M212 175v-62h88v62a44 25 0 0 1-88 0z" fill="#2fa84f"/>
+  <path d="M270 199a44 25 0 0 0 30-24v-62h-30z" fill="#1f7d39"/>
+  <path d="M212 144a44 25 0 0 0 88 0" fill="none" stroke="#1b6b34" stroke-width="5"/>
+  <path d="M206 112V88h100v24a50 28 0 0 1-100 0z" fill="#7d9f17"/>
+  <ellipse cx="256" cy="88" rx="50" ry="28" fill="#a8d930"/>
+  <ellipse cx="256" cy="84" rx="26" ry="14" fill="#c8ee48"/>
+
+  <!-- Studs -->
+  <g id="studs">
+    <path d="M124 226v-22h88v22a44 25 0 0 1-88 0z" fill="#138582"/><ellipse cx="168" cy="204" rx="44" ry="25" fill="#45cfca"/>
+    <path d="M300 226v-22h88v22a44 25 0 0 1-88 0z" fill="#138582"/><ellipse cx="344" cy="204" rx="44" ry="25" fill="#45cfca"/>
+    <path d="M212 277v-22h88v22a44 25 0 0 1-88 0z" fill="#138582"/><ellipse cx="256" cy="255" rx="44" ry="25" fill="#45cfca"/>
+  </g>
+</svg>
