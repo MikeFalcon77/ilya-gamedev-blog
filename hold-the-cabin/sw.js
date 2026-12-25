@@ -1,6 +1,6 @@
 // Service worker for the installable build (registered from src/pwa.ts, production only).
 // Bump VERSION to drop everything cached by earlier releases.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const PREFIX = 'avariynaya-smena-';
 const CACHE = PREFIX + VERSION;
 
@@ -36,7 +36,7 @@ async function precache() {
   const urls = new Set(SHELL.map((path) => new URL(path, base).href));
   for (const [, ref] of html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)) {
     const url = new URL(ref, base);
-    if (url.origin === base.origin) urls.add(url.href);
+    if (url.origin === base.origin && !url.pathname.includes('/api/')) urls.add(url.href);
   }
 
   // One missing optional file must not block installation.
@@ -99,6 +99,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || request.headers.has('range')) return;
-  if (new URL(request.url).origin !== self.location.origin) return;
+  const { origin, pathname } = new URL(request.url);
+  if (origin !== self.location.origin) return;
+  // The score table must always come from the server.
+  if (pathname.includes('/api/')) return;
   event.respondWith(request.mode === 'navigate' ? fromNetworkFirst(event) : fromCacheFirst(event));
 });
