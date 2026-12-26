@@ -1,6 +1,6 @@
 // Service worker for the installable build (registered from src/pwa.ts, production only).
 // Bump VERSION to drop everything cached by earlier releases.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const PREFIX = 'avariynaya-smena-';
 const CACHE = PREFIX + VERSION;
 
